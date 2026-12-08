@@ -101,7 +101,8 @@ input[type=number]{width:92px;background:rgba(0,0,0,.4);color:#fff;border:1px so
 
 <script type="module">
 
-import {PoseLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+let PoseLandmarker,FilesetResolver,WASM;
+async function loadLib(){if(PoseLandmarker)return;let err;for(const b of["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14","https://unpkg.com/@mediapipe/tasks-vision@0.10.14"]){try{const m=await import(b+"/vision_bundle.mjs");PoseLandmarker=m.PoseLandmarker;FilesetResolver=m.FilesetResolver;WASM=b+"/wasm";return}catch(e){err=e}}throw err}
 const $=s=>document.querySelector(s),v=$('#v'),cv=$('#cv'),cx=cv.getContext('2d');
 let S={top:150,bot:90,w:70,snd:true,hap:true,anim:true};
 try{Object.assign(S,JSON.parse(localStorage.rw_s||'{}'))}catch(e){}
@@ -124,17 +125,22 @@ let ok=0,bad=0,streak=0,best=0,active=0,tick,dark=0,times=[],lastValidAt=0;
 const msg=(t,c='')=>{const m=$('#msg');if(t===lastMsg&&m.className===c)return;lastMsg=t;m.textContent=t;m.className=c};
 const warn=(t)=>{msg(t,'bad');const n=Date.now();if(n-lastWarn>2500){lastWarn=n;sfx.bad();hap(60)}};
 
-async function loadModel(){if(lm)return;const f=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+async function loadModel(){if(lm)return;await loadLib();const f=await FilesetResolver.forVisionTasks(WASM);
  const o=d=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.5,minTrackingConfidence:.5});
  try{lm=await PoseLandmarker.createFromOptions(f,o('GPU'))}catch(e){lm=await PoseLandmarker.createFromOptions(f,o('CPU'))}}
-async function cam(){stopCam();try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});v.srcObject=stream;await v.play();
- v.classList.toggle('mir',facing==='user');cv.classList.toggle('mir',facing==='user');camOn=true;$('#bc').textContent='Camera off';return true}
- catch(e){msg(e.name==='NotAllowedError'?'Camera permission denied. Allow camera access in your browser, then tap "Camera on".':'Camera error: '+(e.message||e.name)+'. Tap "Camera on" to retry.','bad');camOn=false;$('#bc').textContent='Camera on';return false}}
+async function cam(){stopCam();const off=t=>{msg(t,'bad');camOn=false;$('#bc').textContent='Camera on';return false};
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return off('Camera is not available here. Open this page in Chrome or Safari over HTTPS (or localhost), not inside a preview or file viewer.');
+ try{try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false})}
+  catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}
+  v.srcObject=stream;v.muted=true;v.setAttribute('playsinline','');await v.play();
+  v.classList.toggle('mir',facing==='user');cv.classList.toggle('mir',facing==='user');camOn=true;$('#bc').textContent='Camera off';return true}
+ catch(e){const n=e.name;return off(n==='NotAllowedError'||n==='SecurityError'?'Camera permission blocked. Allow camera access for this site in your browser settings, then tap "Camera on".':n==='NotFoundError'?'No camera found on this device.':n==='NotReadableError'?'Camera is being used by another app. Close it, then tap "Camera on".':'Camera error: '+(e.message||n)+'. Tap "Camera on" to retry.')}}
 function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;v.srcObject=null}
 window.addEventListener('pagehide',stopCam);
+if(!window.isSecureContext){const w=document.createElement('p');w.className='warn';w.textContent='This page is not served securely, so the browser will block the camera. Use HTTPS or localhost.';$('#home').prepend(w)}
 
 async function start(m){mode=m;goal=m.goal||0;tl=m.time||0;show('work');resetS();msg('Loading AI model…');
- const c=await cam();try{await loadModel()}catch(e){msg('AI model failed to load. Check your internet connection and reload.','bad');return}
+ const c=await cam();try{await loadModel()}catch(e){msg('Camera is on, but the AI model failed to load ('+(e.message||e)+'). Check your internet connection and reload.','bad');return}
  if(!c)return;run=true;sfx.start();hap(40);msg('Get into push-up position (side view). Counting starts at the top.');
  clearInterval(tick);tick=setInterval(()=>{if(run&&!paused&&camOn){active+=.25;$('#tm').textContent=fmt(tl?Math.max(0,tl-active):active);if(tl&&active>=tl)finish()}},250);
  cancelAnimationFrame(raf);loop()}
@@ -193,7 +199,7 @@ const top_=()=>S.top;
 window.pauseT=()=>{paused=!paused;$('#bp').textContent=paused?'Resume':'Pause';msg(paused?'Paused':'Resumed',paused?'warn2':'')};
 window.restart=()=>{resetS();msg('Restarted.')};
 window.flip=async()=>{facing=facing==='user'?'environment':'user';await cam()};
-window.camT=async()=>{if(camOn){stopCam();camOn=false;$('#bc').textContent='Camera on';cx.clearRect(0,0,cv.width,cv.height);msg('Camera is off. Nothing is being recorded.','warn2')}else await cam()};
+window.camT=async()=>{if(camOn){stopCam();camOn=false;$('#bc').textContent='Camera on';cx.clearRect(0,0,cv.width,cv.height);msg('Camera is off. Nothing is being recorded.','warn2')}else{if(await cam()&&!run&&mode)start(mode)}};
 window.fsT=async()=>{const s=$('#stage');s.classList.toggle('fs');try{if(s.classList.contains('fs')&&document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else if(document.fullscreenElement)await document.exitFullscreen()}catch(e){}};
 function finish(win){run=false;cancelAnimationFrame(raf);clearInterval(tick);stopCam();$('#stage').classList.remove('fs');if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
  if(win)sfx.win();const tot=ok+bad,avg=ok?active/ok:0;
